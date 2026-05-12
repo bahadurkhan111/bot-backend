@@ -342,48 +342,22 @@ def apply_formula(
     day_of_month: int,
     game_date: Optional[date] = None,
     sport: str = 'NBA',
-    base_number: Optional[int] = None
+    base_number: Optional[int] = None,
+    use_nssfi: bool = False,
 ) -> Dict:
     """
     Apply the complete prediction formula.
-    
-    Formula: T = ((Base_Number + L + Date_Digit_Sum) / 2) × 4
-    
-    Where:
-    - Base_Number is calculated from day properties:
-      * Geometric shapes multiplied by sides/faces
-      * Numeric sequences added as-is
-      * Pure numerics concatenated if no shapes
-    - L is Linear Regression output
-    - Date_Digit_Sum is sum of all date digits (MM/DD/YYYY)
-    - × 4 is fixed multiplier (currently same for all sports)
-    
+
+    Standard:  T = ((Base_Number + L + Date_Digit_Sum) / 2) × 4
+    With NSSFI: T = ((Base_Number + L + Date_Digit_Sum + NSSFI_Value) / 2) × 4
+
     Args:
         linear_output: Output from Linear Regression model
         day_of_month: Day of the month (1-31)
-        game_date: Date object for the game (optional, for Date_Digit_Sum)
+        game_date: Date object for the game (optional, for Date_Digit_Sum + NSSFI)
         sport: Sport name/code (default: 'NBA')
         base_number: Base number for that day (if None, calculates from CSV)
-        
-    Returns:
-        Dictionary with all formula components and result:
-        {
-            'linear_output': float,
-            'day_of_month': int,
-            'base_number': int,
-            'base_calculation': str,
-            'properties': list,
-            'date_digit_sum': int,
-            'game_date': str,
-            'step_1_sum': float,
-            'step_2_divide': float,
-            'step_3_multiply': float,
-            'sport': str,
-            'sport_multiplier': float,
-            'predicted_total': float,
-            'formula_steps': [...],
-            'formula_latex': str
-        }
+        use_nssfi: If True and game_date provided, add NSSFI modifier to sum
     """
     # Get base number from CSV if not provided
     if base_number is None:
@@ -391,27 +365,33 @@ def apply_formula(
     else:
         base_calculation = str(base_number)
         properties = []
-    
+
     # Calculate Date Digit Sum if game_date provided
     date_digit_sum = 0
     if game_date:
         date_digit_sum = calculate_date_digit_sum(game_date)
-    
-    # Step 1: Add base_number + L + Date_Digit_Sum
-    step_1_sum = base_number + linear_output + date_digit_sum
-    
+
+    # NSSFI modifier (Natural Square Scientific Forecasting Instrument)
+    nssfi_value = 0
+    if use_nssfi and game_date:
+        from apps.predictions.nssfi import get_nssfi_value
+        nssfi_value = get_nssfi_value(game_date)
+
+    # Step 1: Add base_number + L + Date_Digit_Sum [+ NSSFI_Value]
+    step_1_sum = base_number + linear_output + date_digit_sum + nssfi_value
+
     # Step 2: Divide by 2
     step_2_divide = step_1_sum / 2
-    
+
     # Step 3: Multiply by 4 (fixed multiplier)
     step_3_multiply = step_2_divide * 4
-    
+
     # Final result
     predicted_total = round(step_3_multiply, 2)
-    
+
     # Sport multiplier (kept for compatibility, but currently not used in formula)
     sport_multiplier = get_sport_multiplier(sport)
-    
+
     # Build formula steps for transparency
     if game_date:
         if isinstance(game_date, str):
@@ -420,20 +400,32 @@ def apply_formula(
             date_info = f" (from {game_date.strftime('%m/%d/%Y')})"
     else:
         date_info = " (not provided)"
+
+    nssfi_step = f" + {nssfi_value} (NSSFI)" if use_nssfi and nssfi_value else ""
     formula_steps = [
         f"Step 1: Linear model output (L) = {linear_output:.2f}",
         f"Step 2: Day of month = {day_of_month}",
         f"Step 3: Base_Number = {base_number} ({base_calculation})",
         f"Step 4: Date_Digit_Sum = {date_digit_sum}{date_info}",
-        f"Step 5: Sum = Base_Number + L + Date_Digit_Sum = {base_number} + {linear_output:.2f} + {date_digit_sum} = {step_1_sum:.2f}",
-        f"Step 6: Divide by 2 = {step_1_sum:.2f} / 2 = {step_2_divide:.2f}",
-        f"Step 7: Multiply by 4 = {step_2_divide:.2f} × 4 = {step_3_multiply:.2f}",
-        f"Step 8: Predicted total = {predicted_total:.2f}",
+        f"Step 5: NSSFI value = {nssfi_value}" if use_nssfi else f"Step 5: NSSFI = not used",
+        f"Step 6: Sum = {base_number} + {linear_output:.2f} + {date_digit_sum}{nssfi_step} = {step_1_sum:.2f}",
+        f"Step 7: Divide by 2 = {step_1_sum:.2f} / 2 = {step_2_divide:.2f}",
+        f"Step 8: Multiply by 4 = {step_2_divide:.2f} × 4 = {step_3_multiply:.2f}",
+        f"Step 9: Predicted total = {predicted_total:.2f}",
     ]
-    
-    # LaTeX formula
-    formula_latex = f"T({day_of_month}, {sport}) = (({base_number} + {linear_output:.2f} + {date_digit_sum}) / 2) × 4 = {predicted_total}"
-    
+
+    # Formula notation
+    if use_nssfi and nssfi_value:
+        formula_latex = (
+            f"T({day_of_month}, {sport}) = "
+            f"(({base_number} + {linear_output:.2f} + {date_digit_sum} + {nssfi_value}[NSSFI]) / 2) × 4 = {predicted_total}"
+        )
+    else:
+        formula_latex = (
+            f"T({day_of_month}, {sport}) = "
+            f"(({base_number} + {linear_output:.2f} + {date_digit_sum}) / 2) × 4 = {predicted_total}"
+        )
+
     return {
         'linear_output': linear_output,
         'day_of_month': day_of_month,
@@ -441,12 +433,14 @@ def apply_formula(
         'base_calculation': base_calculation,
         'properties': properties,
         'date_digit_sum': date_digit_sum,
+        'nssfi_value': nssfi_value,
+        'use_nssfi': use_nssfi,
         'game_date': (game_date if isinstance(game_date, str) else game_date.strftime('%Y-%m-%d')) if game_date else None,
         'step_1_sum': round(step_1_sum, 2),
         'step_2_divide': round(step_2_divide, 2),
         'step_3_multiply': round(step_3_multiply, 2),
         'sport': sport,
-        'sport_multiplier': sport_multiplier,  # Kept for compatibility
+        'sport_multiplier': sport_multiplier,
         'predicted_total': predicted_total,
         'formula_steps': formula_steps,
         'formula_latex': formula_latex,

@@ -16,9 +16,8 @@ media/
 logs/
 *.log
 
-# Data files
-data/
-*.csv
+# Data files (large CSVs only)
+*.csv.bak
 
 # IDE
 .vscode/

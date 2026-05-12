@@ -11,6 +11,7 @@ from .handlers import (
     compare_command,
     condensed_command,
     formula_command,
+    nssfi_command,
     sports_command,
     patterns_command,
     accuracy_command,
@@ -43,6 +44,7 @@ def create_bot_application() -> Application:
     application.add_handler(CommandHandler("compare", compare_command))
     application.add_handler(CommandHandler("condensed", condensed_command))
     application.add_handler(CommandHandler("formula", formula_command))
+    application.add_handler(CommandHandler("nssfi", nssfi_command))
     application.add_handler(CommandHandler("sports", sports_command))
     application.add_handler(CommandHandler("patterns", patterns_command))
     application.add_handler(CommandHandler("accuracy", accuracy_command))

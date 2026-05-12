@@ -24,11 +24,13 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 Welcome! I use ML models + numerology (gematria) to predict sports outcomes.
 
 **Formula:** T = ((Base_Number + L + Date_Digit_Sum) / 2) x 4
+**With NSSFI:** T = ((Base_Number + L + Date_Digit_Sum + NSSFI) / 2) x 4
 
 **Commands:**
 /predict - Make a prediction
 /compare - Compare with Vegas line
 /condensed <day> - View Base Number for a day
+/nssfi - Natural Square Scientific Forecasting Instrument
 /formula - View formula explanation
 /sports - View sport multipliers
 /patterns - View detected patterns
@@ -37,8 +39,10 @@ Welcome! I use ML models + numerology (gematria) to predict sports outcomes.
 
 **Examples:**
 /predict L=6.32 day=14 date=01/14/2026 sport=NBA
+/predict L=6.32 day=14 date=01/14/2026 sport=NBA nssfi=yes
 /compare prediction=52.64 vegas=219.5
 /condensed 14
+/nssfi date=05/12/2026
     """
     await update.message.reply_text(welcome_message, parse_mode='Markdown')
 
@@ -48,9 +52,10 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     help_text = """
 **Available Commands:**
 
-🎯 /predict L=<val> day=<day> sport=<sport> date=<MM/DD/YYYY>
+🎯 /predict L=<val> day=<day> sport=<sport> date=<MM/DD/YYYY> [nssfi=yes]
    Calculate prediction using the formula
    Example: /predict L=6.32 day=14 sport=NBA date=01/14/2026
+   With NSSFI: /predict L=6.32 day=14 sport=NBA date=01/14/2026 nssfi=yes
 
 ⚖️ /compare prediction=<val> vegas=<line>
    Compare prediction with Vegas line
@@ -60,8 +65,13 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
    View Base Number for a specific day (1-31)
    Example: /condensed 14
 
+🔮 /nssfi [date=<MM/DD/YYYY>]
+   Natural Square Scientific Forecasting Instrument reading
+   Shows Lo Shu square value + zodiac modifier for the date
+   Example: /nssfi date=05/12/2026
+
 📐 /formula
-   Full formula explanation
+   Full formula explanation (standard + NSSFI variant)
 
 🏆 /sports
    View all sport multipliers
@@ -88,8 +98,9 @@ async def predict_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
         await update.message.reply_text(
             "❌ Please provide parameters:\n"
-            "/predict L=<val> day=<day> sport=<sport> date=<MM/DD/YYYY>\n\n"
-            "Example: /predict L=6.32 day=14 sport=NBA date=01/14/2026"
+            "/predict L=<val> day=<day> sport=<sport> date=<MM/DD/YYYY> [nssfi=yes]\n\n"
+            "Example: /predict L=6.32 day=14 sport=NBA date=01/14/2026\n"
+            "With NSSFI: /predict L=6.32 day=14 sport=NBA date=01/14/2026 nssfi=yes"
         )
         return
 
@@ -113,6 +124,7 @@ async def predict_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         L = float(params['L'])
         day = int(params['DAY'])
         sport = params['SPORT'].upper()
+        use_nssfi = params.get('NSSFI', '').lower() in ('yes', '1', 'true', 'on')
 
         # Validate day range
         if day < 1 or day > 31:
@@ -135,15 +147,20 @@ async def predict_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(f"❌ No Base Number available for day {day}")
             return
 
-        # Calculate prediction using new formula
-        result_dict = apply_formula(L, day, game_date=game_date, sport=sport)
+        # Calculate prediction using formula (with optional NSSFI)
+        result_dict = apply_formula(L, day, game_date=game_date, sport=sport, use_nssfi=use_nssfi)
         result = result_dict['predicted_total']
         date_digit_sum = result_dict['date_digit_sum']
+        nssfi_value = result_dict.get('nssfi_value', 0)
 
         # Build step breakdown
-        step1 = base_number + L + date_digit_sum
+        step1 = base_number + L + date_digit_sum + nssfi_value
         step2 = step1 / 2
         step3 = step2 * 4
+
+        nssfi_line = f"│ • NSSFI Modifier: {nssfi_value}\n" if use_nssfi else ""
+        nssfi_formula = f" + {nssfi_value}(NSSFI)" if use_nssfi else ""
+        formula_label = "T = ((Base + L + DateSum + NSSFI) / 2) x 4" if use_nssfi else "T = ((Base + L + DateSum) / 2) x 4"
 
         response = f"""
 ┌─────────────────────────────────────────┐
@@ -157,11 +174,11 @@ async def predict_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 │ • Linear Regression (L): {L}
 │ • Base Number: {base_number}
 │ • Date Digit Sum: {date_digit_sum}
-│
-│ FORMULA: T = ((Base + L + DateSum) / 2) x 4
+{nssfi_line}│
+│ FORMULA: {formula_label}
 │
 │ CALCULATION:
-│ Step 1: {base_number} + {L} + {date_digit_sum} = {step1:.2f}
+│ Step 1: {base_number} + {L} + {date_digit_sum}{nssfi_formula} = {step1:.2f}
 │ Step 2: {step1:.2f} / 2 = {step2:.2f}
 │ Step 3: {step2:.2f} x 4 = {step3:.2f}
 │
@@ -314,7 +331,11 @@ async def formula_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     response = """
 📐 **PREDICTION FORMULA**
 
-**T = ((Base_Number + L + Date_Digit_Sum) / 2) x 4**
+**Standard:**
+T = ((Base_Number + L + Date_Digit_Sum) / 2) x 4
+
+**With NSSFI (Natural Square):**
+T = ((Base_Number + L + Date_Digit_Sum + NSSFI) / 2) x 4
 
 **Components:**
 
@@ -322,30 +343,112 @@ async def formula_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 • **Base_Number** = From day properties (geometric shapes x sides)
 • **L** = Linear Regression ML model output
 • **Date_Digit_Sum** = Sum of all date digits (MM/DD/YYYY)
+• **NSSFI** = Natural Square modifier (Lo Shu × Zodiac ring, optional)
 
 **Calculation Process:**
 
 1. Get Base_Number from day properties
 2. Get Date_Digit_Sum from game date
-3. Sum = Base_Number + L + Date_Digit_Sum
-4. Divide by 2
-5. Multiply by 4
-6. Result = T (predicted total)
+3. (Optional) Get NSSFI value for the date
+4. Sum = Base_Number + L + Date_Digit_Sum [+ NSSFI]
+5. Divide by 2
+6. Multiply by 4
+7. Result = T (predicted total)
 
 **Example: Day 7 on 01/14/2026, NBA**
 • Base_Number = 4 (from day 7 properties)
 • L = 6.32 (ML model)
 • Date_Digit_Sum = 16 (0+1+1+4+2+0+2+6)
 
+Standard:
 1. Sum = 4 + 6.32 + 16 = 26.32
 2. 26.32 / 2 = 13.16
 3. 13.16 x 4 = 52.64 points
 
+With NSSFI (add nssfi=yes to /predict):
+• NSSFI = Lo Shu value × Zodiac factor, reduced to 1-9
+
+Use /nssfi to see the NSSFI reading for any date
 Use /sports for sport multipliers
 Use /condensed <day> for Base Numbers
     """
 
     await update.message.reply_text(response, parse_mode='Markdown')
+
+
+async def nssfi_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle /nssfi command — Natural Square Scientific Forecasting Instrument."""
+    from apps.predictions.nssfi import (
+        get_nssfi_value, get_nssfi_extended, describe_nssfi,
+        LO_SHU_BY_POSITION, ZODIAC_MULTIPLIERS
+    )
+
+    # Parse optional date argument
+    game_date = date.today()
+    if context.args:
+        params = {}
+        for arg in context.args:
+            if '=' in arg:
+                key, value = arg.split('=', 1)
+                params[key.upper()] = value
+
+        if 'DATE' in params:
+            try:
+                game_date = datetime.strptime(params['DATE'], '%m/%d/%Y').date()
+            except ValueError:
+                await update.message.reply_text("❌ Invalid date format. Use MM/DD/YYYY")
+                return
+
+    try:
+        nssfi_val = get_nssfi_value(game_date)
+        nssfi_ext = get_nssfi_extended(game_date)
+        lo_pos = ((game_date.day - 1) % 9) + 1
+        lo_val = LO_SHU_BY_POSITION[lo_pos]
+        zodiac = ZODIAC_MULTIPLIERS.get(game_date.month, 1)
+
+        # Lo Shu grid display
+        lo_shu_grid = (
+            "```\n"
+            "Lo Shu Natural Square:\n"
+            "┌───┬───┬───┐\n"
+            "│ 4 │ 9 │ 2 │\n"
+            "├───┼───┼───┤\n"
+            "│ 3 │ 5 │ 7 │\n"
+            "├───┼───┼───┤\n"
+            "│ 8 │ 1 │ 6 │\n"
+            "└───┴───┴───┘\n"
+            "All rows/cols/diagonals = 15\n"
+            "```"
+        )
+
+        response = f"""
+🔮 **NSSFI Reading**
+_Natural Square Scientific Forecasting Instrument_
+_(JARRET ENTERPRISES)_
+
+📅 Date: {game_date.strftime('%B %d, %Y')} ({game_date.strftime('%m/%d/%Y')})
+
+**Step-by-step:**
+• Day {game_date.day} → Lo Shu cycle position **{lo_pos}** → value **{lo_val}**
+• Month {game_date.month} → Zodiac ring factor **{zodiac}**
+• Base NSSFI value: {lo_val} × {zodiac} → reduced = **{nssfi_val}**
+• Extended NSSFI value (includes date digit sum): **{nssfi_ext}**
+
+{lo_shu_grid}
+
+**How to use:**
+Standard:  `/predict L=<val> day={game_date.day} sport=NBA date={game_date.strftime('%m/%d/%Y')}`
+With NSSFI: `/predict L=<val> day={game_date.day} sport=NBA date={game_date.strftime('%m/%d/%Y')} nssfi=yes`
+
+Adding NSSFI modifies the formula:
+T = ((Base + L + DateSum + {nssfi_val}) / 2) × 4
+        """
+
+        await update.message.reply_text(response, parse_mode='Markdown')
+
+    except Exception as e:
+        logger.error(f"Error in nssfi command: {e}", exc_info=True)
+        await update.message.reply_text(f"❌ Error generating NSSFI reading: {str(e)}")
 
 
 async def sports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):

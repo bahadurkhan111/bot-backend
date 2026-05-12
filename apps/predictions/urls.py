@@ -8,7 +8,7 @@ from .views import (
     patterns_view, accuracy_view, record_outcome_view, prediction_log_view,
     sports_scores_view, sports_standings_view, team_stats_view,
     news_headlines_view, news_combined_view, coaches_view,
-    unified_predict_view,
+    unified_predict_view, nssfi_view,
 )
 
 router = DefaultRouter()
@@ -20,6 +20,7 @@ router.register(r'calculators', CalculatorViewSet, basename='calculator')
 urlpatterns = [
     path('health/', health_check, name='health_check'),
     path('predict/', unified_predict_view, name='unified_predict'),
+    path('nssfi/', nssfi_view, name='nssfi'),
 
     # Pattern recognition & loss-aware adjustment
     path('patterns/', patterns_view, name='patterns'),

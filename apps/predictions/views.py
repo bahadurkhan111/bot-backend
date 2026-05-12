@@ -188,15 +188,17 @@ class PredictionViewSet(viewsets.ReadOnlyModelViewSet):
         day_of_month = serializer.validated_data['day_of_month']
         game_date = serializer.validated_data.get('game_date')
         sport = serializer.validated_data.get('sport', 'NBA')
-        
-        logger.info(f"Formula calculation: L={linear_output}, day={day_of_month}, date={game_date}, sport={sport}")
-        
+        use_nssfi = bool(request.data.get('use_nssfi', False))
+
+        logger.info(f"Formula calculation: L={linear_output}, day={day_of_month}, date={game_date}, sport={sport}, nssfi={use_nssfi}")
+
         try:
             result = apply_formula(
                 linear_output=linear_output,
                 day_of_month=day_of_month,
                 game_date=game_date,
-                sport=sport
+                sport=sport,
+                use_nssfi=use_nssfi,
             )
             # Auto-save to pattern tracker so it shows in Patterns tab
             try:
@@ -653,18 +655,37 @@ def unified_predict_view(request):
         logger.error(f"ML prediction error: {e}")
         result['ml_prediction'] = None
 
-    # 2. Formula Calculation
+    # 2. Formula Calculation (standard + NSSFI variant)
+    use_nssfi = request.data.get('use_nssfi', False)
     try:
         formula_result = apply_formula(
             linear_output=linear_output,
             day_of_month=day_of_month,
             game_date=game_date,
-            sport=sport
+            sport=sport,
+            use_nssfi=bool(use_nssfi),
         )
         result['formula'] = formula_result
     except Exception as e:
         logger.error(f"Formula error: {e}")
         result['formula'] = None
+
+    # NSSFI reading (always included as supplemental data)
+    try:
+        from apps.predictions.nssfi import get_nssfi_value, get_nssfi_extended
+        from datetime import datetime as dt_parse
+        if isinstance(game_date, str):
+            _gd = dt_parse.strptime(game_date, '%Y-%m-%d').date()
+        else:
+            _gd = game_date
+        result['nssfi'] = {
+            'value': get_nssfi_value(_gd),
+            'extended': get_nssfi_extended(_gd),
+            'instrument': 'Natural Square Scientific Forecasting Instrument — JARRET ENTERPRISES',
+        }
+    except Exception as e:
+        logger.error(f"NSSFI error: {e}")
+        result['nssfi'] = None
 
     # 3. Gematria Breakdown for both teams
     try:
@@ -738,6 +759,60 @@ def unified_predict_view(request):
     result['sport'] = sport
 
     return Response(result, status=status.HTTP_200_OK)
+
+
+@api_view(['GET'])
+@perm_classes([AllowAny])
+def nssfi_view(request):
+    """
+    Get NSSFI (Natural Square Scientific Forecasting Instrument) reading for a date.
+
+    GET /api/nssfi/?date=2026-05-12
+    Optional: ?extended=true for extended value including date digit sum
+    """
+    from datetime import datetime as dt
+    from apps.predictions.nssfi import (
+        get_nssfi_value, get_nssfi_extended, describe_nssfi,
+        LO_SHU_BY_POSITION, ZODIAC_MULTIPLIERS
+    )
+
+    date_str = request.query_params.get('date')
+    extended = request.query_params.get('extended', 'false').lower() == 'true'
+
+    if date_str:
+        try:
+            # Accept YYYY-MM-DD or MM/DD/YYYY
+            if '/' in date_str:
+                game_date = dt.strptime(date_str, '%m/%d/%Y').date()
+            else:
+                game_date = dt.strptime(date_str, '%Y-%m-%d').date()
+        except ValueError:
+            return Response(
+                {'error': 'Invalid date format. Use YYYY-MM-DD or MM/DD/YYYY'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+    else:
+        from datetime import date as dt_date
+        game_date = dt_date.today()
+
+    lo_pos = ((game_date.day - 1) % 9) + 1
+    lo_val = LO_SHU_BY_POSITION[lo_pos]
+    zodiac = ZODIAC_MULTIPLIERS.get(game_date.month, 1)
+    nssfi_val = get_nssfi_value(game_date)
+    nssfi_ext = get_nssfi_extended(game_date) if extended else None
+
+    return Response({
+        'date': game_date.isoformat(),
+        'day': game_date.day,
+        'month': game_date.month,
+        'lo_shu_position': lo_pos,
+        'lo_shu_value': lo_val,
+        'zodiac_factor': zodiac,
+        'nssfi_value': nssfi_val,
+        'nssfi_extended': nssfi_ext,
+        'description': describe_nssfi(game_date),
+        'instrument': 'Natural Square Scientific Forecasting Instrument — JARRET ENTERPRISES',
+    })
 
 
 @api_view(['GET'])
