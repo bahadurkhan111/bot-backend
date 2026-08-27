@@ -132,7 +132,7 @@ if groq_key:
         from groq import Groq
         groq_client = Groq(api_key=groq_key)
         active_provider = 'groq'
-        logger.info("Groq AI initialized (Llama 3.3 70B)")
+        logger.info("Groq AI initialized (GPT-OSS 120B)")
     except Exception as e:
         logger.error(f"Failed to initialize Groq: {e}")
 
@@ -220,11 +220,11 @@ Be helpful, knowledgeable, and thorough. Give actionable insights.
 
 
 def _stream_groq(user_message):
-    """Stream response from Groq (Llama 3.3 70B)."""
+    """Stream response from Groq (GPT-OSS 120B)."""
     try:
         live_context = _build_live_context(user_message)
         stream = groq_client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
+            model="openai/gpt-oss-120b",
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT + live_context},
                 {"role": "user", "content": user_message}
@@ -354,7 +354,7 @@ def chatbot_info(request):
     GET /api/bot/info/
     """
     models = {
-        'groq': 'llama-3.3-70b-versatile',
+        'groq': 'openai/gpt-oss-120b',
         'gemini': 'gemini-2.0-flash',
         'openai': 'gpt-4o-mini',
     }
