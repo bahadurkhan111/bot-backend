@@ -31,5 +31,5 @@ RUN python manage.py collectstatic --noinput || true
 # Expose port
 EXPOSE 8080
 
-# Run gunicorn
-CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "2", "--timeout", "120", "config.wsgi:application"]
+# Migrate, import the old prediction log once, then run gunicorn on $PORT (default 8080)
+CMD ["sh", "bin/start.sh"]

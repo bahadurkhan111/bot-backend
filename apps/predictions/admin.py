@@ -96,3 +96,20 @@ class PredictionAdmin(admin.ModelAdmin):
         breakdown = obj.model_breakdown
         return str(breakdown)
     model_breakdown.short_description = "Model Breakdown"
+
+
+from .models import TrackedPrediction, TrackerState  # noqa: E402
+
+
+@admin.register(TrackedPrediction)
+class TrackedPredictionAdmin(admin.ModelAdmin):
+    list_display = ['id', 'sport', 'team1', 'team2', 'game_date', 'predicted_total', 'actual_total',
+                    'predicted_winner', 'actual_winner', 'is_blowout', 'was_correct', 'winner_correct']
+    list_filter = ['sport', 'was_correct', 'winner_correct', 'is_blowout', 'outcome_source']
+    search_fields = ['team1', 'team2']
+    date_hierarchy = 'game_date'
+
+
+@admin.register(TrackerState)
+class TrackerStateAdmin(admin.ModelAdmin):
+    list_display = ['id', 'adjustment_factor', 'last_outcome_sync', 'updated_at']

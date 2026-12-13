@@ -121,6 +121,7 @@ class SportsScraper:
                 'team1_record': f"{away.get('wins', 0)}-{away.get('losses', 0)}",
                 'team2_record': f"{home.get('wins', 0)}-{home.get('losses', 0)}",
                 'status': g.get('gameStatusText', ''),
+                'completed': g.get('gameStatus') == 3,
                 'sport': 'NBA',
             })
         return games
@@ -182,6 +183,7 @@ class SportsScraper:
                     'team1_record': away_record,
                     'team2_record': home_record,
                     'status': event.get('status', {}).get('type', {}).get('shortDetail', ''),
+                    'completed': bool(event.get('status', {}).get('type', {}).get('completed', False)),
                     'sport': sport.upper(),
                 })
             except Exception as e:

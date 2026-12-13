@@ -202,7 +202,7 @@ class PredictionViewSet(viewsets.ReadOnlyModelViewSet):
             )
             # Auto-save to pattern tracker so it shows in Patterns tab
             try:
-                pattern_tracker.log_prediction(
+                entry = pattern_tracker.log_prediction(
                     sport=sport,
                     day=day_of_month,
                     predicted_total=result['predicted_total'],
@@ -211,7 +211,7 @@ class PredictionViewSet(viewsets.ReadOnlyModelViewSet):
                     date_digit_sum=result.get('date_digit_sum', 0),
                     game_date=result.get('game_date'),
                 )
-                result['prediction_id'] = len(pattern_tracker.predictions)
+                result['prediction_id'] = entry['id']
             except Exception as pe:
                 logger.error(f"Pattern log error: {pe}")
             return Response(result, status=status.HTTP_200_OK)
@@ -396,6 +396,7 @@ def patterns_view(request):
 
     GET /api/patterns/
     """
+    _auto_sync()
     summary = pattern_tracker.get_patterns_summary()
     return Response(summary)
 
@@ -408,8 +409,30 @@ def accuracy_view(request):
 
     GET /api/accuracy/
     """
+    _auto_sync()
     stats = pattern_tracker.get_accuracy_stats()
     return Response(stats)
+
+
+def _auto_sync():
+    """Pull finished scores for pending predictions (at most every 30 minutes)."""
+    try:
+        pattern_tracker.sync_outcomes()
+    except Exception as e:
+        logger.error(f"Outcome sync error: {e}")
+
+
+@api_view(['POST'])
+@perm_classes([AllowAny])
+def sync_outcomes_view(request):
+    """
+    Pull final scores from ESPN for every pending prediction now.
+
+    POST /api/outcomes/sync/
+    """
+    result = pattern_tracker.sync_outcomes(force=True)
+    result['stats'] = pattern_tracker.get_accuracy_stats()
+    return Response(result)
 
 
 @api_view(['POST'])
@@ -439,7 +462,17 @@ def record_outcome_view(request):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    success = pattern_tracker.record_outcome(prediction_id, actual_total)
+    def _opt_int(v):
+        try:
+            return int(float(v)) if v not in (None, '') else None
+        except (TypeError, ValueError):
+            return None
+
+    success = pattern_tracker.record_outcome(
+        prediction_id, actual_total,
+        score1=_opt_int(request.data.get('score1')),
+        score2=_opt_int(request.data.get('score2')),
+    )
 
     if success:
         return Response({
@@ -463,10 +496,11 @@ def prediction_log_view(request):
     GET /api/prediction-log/
     """
     limit = int(request.query_params.get('limit', 50))
-    predictions = pattern_tracker.predictions[-limit:]
+    all_predictions = pattern_tracker.predictions
+    predictions = all_predictions[-limit:]
     return Response({
         'predictions': list(reversed(predictions)),
-        'total': len(pattern_tracker.predictions),
+        'total': len(all_predictions),
         'adjustment_factor': pattern_tracker.adjustment_factor,
     })
 
@@ -642,18 +676,34 @@ def unified_predict_view(request):
 
     result = {}
 
+    # 0. Pull any finished scores for earlier predictions (throttled)
+    _auto_sync()
+
     # 1. ML Prediction
     ml_data = None
-    linear_output = 6.32  # default
+    linear_output_raw = 6.32  # default
     try:
         ml_result = PredictionService.create_prediction(team1_name, team2_name, sport)
         if ml_result:
             prediction_obj, ml_data = ml_result
-            linear_output = prediction_obj.linear_prediction or 6.32
+            linear_output_raw = prediction_obj.linear_prediction or 6.32
             result['ml_prediction'] = ml_data
     except Exception as e:
         logger.error(f"ML prediction error: {e}")
         result['ml_prediction'] = None
+
+    # Loss-aware adjustment: L is corrected by what past results taught the tracker
+    try:
+        adjustment_factor = pattern_tracker.adjustment_factor
+    except Exception as e:
+        logger.error(f"Adjustment factor error: {e}")
+        adjustment_factor = 1.0
+    linear_output = linear_output_raw * adjustment_factor
+    result['loss_adjustment'] = {
+        'linear_output_raw': round(linear_output_raw, 4),
+        'adjustment_factor': round(adjustment_factor, 4),
+        'linear_output_adjusted': round(linear_output, 4),
+    }
 
     # 2. Formula Calculation (standard + NSSFI variant)
     use_nssfi = request.data.get('use_nssfi', False)
@@ -707,7 +757,8 @@ def unified_predict_view(request):
     # 4. Live Scores
     try:
         from .sports_scraper import sports_scraper
-        scores = sports_scraper.get_scores(sport)
+        today_str = datetime.now().strftime('%Y-%m-%d')
+        scores = sports_scraper.get_scores(sport, None if str(game_date) == today_str else str(game_date))
         t1 = team1_name.lower()
         t2 = team2_name.lower()
         matching = [g for g in scores if
@@ -734,18 +785,23 @@ def unified_predict_view(request):
     # 6. Auto-save to pattern tracker
     try:
         if result.get('formula') and result['formula'].get('predicted_total'):
-            pattern_tracker.log_prediction({
-                'team1': team1_name,
-                'team2': team2_name,
-                'sport': sport,
-                'predicted_total': result['formula']['predicted_total'],
-                'day_of_month': day_of_month,
-                'base_number': result['formula'].get('base_number'),
-                'linear_output': linear_output,
-            })
+            entry = pattern_tracker.log_prediction(
+                sport=sport,
+                day=day_of_month,
+                predicted_total=result['formula']['predicted_total'],
+                linear_output=linear_output,
+                linear_output_raw=linear_output_raw,
+                base_number=result['formula'].get('base_number', 0),
+                date_digit_sum=result['formula'].get('date_digit_sum', 0),
+                game_date=game_date,
+                team1=team1_name,
+                team2=team2_name,
+                predicted_winner=(ml_data or {}).get('predicted_winner', ''),
+            )
             result['pattern_saved'] = True
+            result['prediction_id'] = entry['id']
     except Exception as e:
-        logger.debug(f"Pattern save error: {e}")
+        logger.error(f"Pattern save error: {e}")
         result['pattern_saved'] = False
 
     # 7. Pattern stats
