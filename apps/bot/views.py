@@ -16,6 +16,43 @@ from django.http import StreamingHttpResponse
 logger = logging.getLogger(__name__)
 
 
+def _pattern_context(detailed: bool = False) -> str:
+    """Tracked results and detected patterns, as text for the chatbot."""
+    from apps.predictions.pattern_recognition import pattern_tracker
+    try:
+        pattern_tracker.sync_outcomes()
+    except Exception as e:
+        logger.error(f"Outcome sync error: {e}")
+
+    stats = pattern_tracker.get_accuracy_stats()
+    if not stats['total_predictions']:
+        return ("\n## TRACKED RESULTS:\n- No predictions recorded yet. "
+                "Say the pattern system has no history yet instead of inventing one.\n")
+
+    picks = stats['winner_picks']
+    blow = stats['blowouts']
+    lines = [
+        "\n## TRACKED RESULTS (from the prediction database):",
+        f"- Predictions logged: {stats['total_predictions']} "
+        f"({stats['correct'] + stats['incorrect']} finished, {stats['pending']} pending)",
+        f"- Totals within 15%: {stats['correct']}-{stats['incorrect']} ({stats['accuracy']:.0f}%), streak {stats['streak']}",
+        f"- Winner picks: {picks['wins']}-{picks['losses']} ({picks['accuracy']:.0f}%)",
+        f"- Blowouts: {blow['count']} of {blow['games_with_scores']} finished games ({blow['rate']:.0f}%)",
+        f"- Loss-aware adjustment factor on L: {stats['adjustment_factor']:.4f}",
+    ]
+    if stats.get('last_recorded_game'):
+        lines.append(f"- Most recent finished game recorded: {stats['last_recorded_game']}")
+
+    patterns = pattern_tracker.detect_patterns()
+    if patterns:
+        limit = len(patterns) if detailed else 5
+        lines.append("## DETECTED PATTERNS:")
+        lines.extend(f"- {p['description']}" for p in patterns[:limit])
+    elif detailed:
+        lines.append("- Not enough finished games yet to detect patterns (needs 3+).")
+    return '\n'.join(lines) + '\n'
+
+
 def _build_live_context(user_message: str) -> str:
     """Fetch real data relevant to the user's message and inject it as context."""
     context_parts = []
@@ -42,11 +79,46 @@ def _build_live_context(user_message: str) -> str:
         day_of_month = today.day
         date_str = today.strftime('%Y-%m-%d')
 
+        # Real ML prediction (winner, confidence) and its L, corrected by the loss-aware factor
+        ml_data = None
+        linear_raw = 6.32
+        try:
+            from apps.predictions.services import PredictionService
+            ml_result = PredictionService.create_prediction(team1, team2, sport)
+            if ml_result:
+                prediction_obj, ml_data = ml_result
+                linear_raw = prediction_obj.linear_prediction or 6.32
+        except Exception as e:
+            logger.error(f"ML context error: {e}")
+
+        adjustment_factor = 1.0
+        try:
+            from apps.predictions.pattern_recognition import pattern_tracker
+            adjustment_factor = pattern_tracker.adjustment_factor
+        except Exception as e:
+            logger.error(f"Adjustment factor error: {e}")
+        linear_output = round(linear_raw * adjustment_factor, 4)
+
+        if ml_data:
+            context_parts.append(
+                f"\n## ML MODEL PREDICTION for {team1} vs {team2}:\n"
+                f"- Predicted winner: {ml_data.get('predicted_winner')}\n"
+                f"- Confidence: {ml_data.get('confidence')}\n"
+                f"- Signal: {ml_data.get('signal')}\n"
+                f"- Model consensus: {ml_data.get('model_consensus')}\n"
+                f"- Recommendation: {ml_data.get('recommendation')}\n"
+            )
+        else:
+            context_parts.append(
+                f"\n## ML MODEL PREDICTION for {team1} vs {team2}: not available "
+                f"(teams not found in the dataset). Say so instead of inventing a pick.\n"
+            )
+
         # Run actual formula calculation
         try:
             from apps.predictions.formula import apply_formula
             formula = apply_formula(
-                linear_output=6.32,
+                linear_output=linear_output,
                 day_of_month=day_of_month,
                 game_date=date_str,
                 sport=sport
@@ -54,7 +126,8 @@ def _build_live_context(user_message: str) -> str:
             context_parts.append(
                 f"\n## LIVE FORMULA RESULT for {team1} vs {team2} ({date_str}):\n"
                 f"- Base_Number = {formula['base_number']} (day {day_of_month})\n"
-                f"- L (linear output) = {formula['linear_output']}\n"
+                f"- L (linear output) = {formula['linear_output']} "
+                f"(raw model L {round(linear_raw, 4)} x loss-aware factor {round(adjustment_factor, 4)})\n"
                 f"- Date_Digit_Sum = {formula['date_digit_sum']} (from {date_str})\n"
                 f"- Step 1: {formula['base_number']} + {formula['linear_output']} + {formula['date_digit_sum']} = {formula['step_1_sum']}\n"
                 f"- Step 2: {formula['step_1_sum']} / 2 = {formula['step_2_divide']}\n"
@@ -62,8 +135,26 @@ def _build_live_context(user_message: str) -> str:
                 f"- **Predicted Total = {formula['predicted_total']}**\n"
                 f"- Sport multiplier: {formula.get('sport_multiplier', 1)}\n"
             )
+            # Record it so the result is tracked once the game is final
+            try:
+                from apps.predictions.pattern_recognition import pattern_tracker
+                pattern_tracker.log_prediction(
+                    sport=sport,
+                    day=day_of_month,
+                    predicted_total=formula['predicted_total'],
+                    linear_output=linear_output,
+                    linear_output_raw=linear_raw,
+                    base_number=formula.get('base_number', 0),
+                    date_digit_sum=formula.get('date_digit_sum', 0),
+                    game_date=date_str,
+                    team1=team1,
+                    team2=team2,
+                    predicted_winner=(ml_data or {}).get('predicted_winner', ''),
+                )
+            except Exception as e:
+                logger.error(f"Chat prediction log error: {e}")
         except Exception as e:
-            logger.debug(f"Formula context error: {e}")
+            logger.error(f"Formula context error: {e}")
 
         # Get live scores if available
         try:
@@ -82,18 +173,15 @@ def _build_live_context(user_message: str) -> str:
         except Exception as e:
             logger.debug(f"Scores context error: {e}")
 
-    # Fetch pattern data if user asks about patterns/accuracy
-    if any(word in msg_lower for word in ['pattern', 'accuracy', 'stats', 'track']):
-        try:
-            from apps.predictions.pattern_recognition import pattern_tracker
-            stats = pattern_tracker.get_accuracy_stats()
-            context_parts.append(
-                f"\n## LIVE PATTERN DATA:\n"
-                f"- Total predictions: {stats['total_predictions']}\n"
-                f"- Adjustment factor: {stats['adjustment_factor']}\n"
-            )
-        except Exception:
-            pass
+    # Pattern awareness: always give the model the tracked record, in more detail when asked
+    try:
+        pattern_text = _pattern_context(
+            detailed=any(word in msg_lower for word in ['pattern', 'accuracy', 'stats', 'track', 'record', 'blowout', 'streak', 'bet'])
+        )
+        if pattern_text:
+            context_parts.append(pattern_text)
+    except Exception as e:
+        logger.error(f"Pattern context error: {e}")
 
     # Fetch news gematria if user asks about news/headlines/gematria
     if any(word in msg_lower for word in ['news', 'headline', 'cnn', 'vatican', 'gematria signal']):

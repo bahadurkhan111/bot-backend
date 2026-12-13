@@ -8,7 +8,7 @@ from .views import (
     patterns_view, accuracy_view, record_outcome_view, prediction_log_view,
     sports_scores_view, sports_standings_view, team_stats_view,
     news_headlines_view, news_combined_view, coaches_view,
-    unified_predict_view, nssfi_view,
+    unified_predict_view, nssfi_view, sync_outcomes_view,
 )
 
 router = DefaultRouter()
@@ -26,6 +26,7 @@ urlpatterns = [
     path('patterns/', patterns_view, name='patterns'),
     path('accuracy/', accuracy_view, name='accuracy'),
     path('outcomes/', record_outcome_view, name='record_outcome'),
+    path('outcomes/sync/', sync_outcomes_view, name='sync_outcomes'),
     path('prediction-log/', prediction_log_view, name='prediction_log'),
 
     # Sports data scraper

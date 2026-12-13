@@ -1,6 +1,7 @@
 """
 Telegram bot handlers for sports predictions.
 """
+from asgiref.sync import sync_to_async  # tracker uses the database (sync only)
 import logging
 from datetime import datetime, date
 from telegram import Update
@@ -191,7 +192,7 @@ async def predict_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Log prediction for pattern tracking
         try:
             from apps.predictions.pattern_recognition import pattern_tracker
-            pattern_tracker.log_prediction(
+            await sync_to_async(pattern_tracker.log_prediction)(
                 sport=sport,
                 day=day,
                 predicted_total=result,
@@ -499,7 +500,7 @@ async def patterns_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handle /patterns command to show detected patterns."""
     try:
         from apps.predictions.pattern_recognition import pattern_tracker
-        patterns = pattern_tracker.get_patterns_summary()
+        patterns = await sync_to_async(pattern_tracker.get_patterns_summary)()
 
         if not patterns['patterns']:
             await update.message.reply_text(
@@ -530,7 +531,7 @@ async def accuracy_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handle /accuracy command to show prediction stats."""
     try:
         from apps.predictions.pattern_recognition import pattern_tracker
-        stats = pattern_tracker.get_accuracy_stats()
+        stats = await sync_to_async(pattern_tracker.get_accuracy_stats)()
 
         response = f"""
 📈 **Prediction Accuracy Report**

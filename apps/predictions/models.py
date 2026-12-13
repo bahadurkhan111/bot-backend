@@ -316,3 +316,63 @@ class Prediction(models.Model):
                 'vote': self.model4_vote.name if self.model4_vote else None,
             },
         }
+
+
+class TrackedPrediction(models.Model):
+    """
+    One prediction made by the formula, kept in the database so it survives
+    restarts and redeploys (the old JSON file was reset on every deploy).
+
+    Holds what was predicted and, once the game is final, what happened:
+    the actual total, the winner, the margin and whether it was a blowout.
+    """
+    sport = models.CharField(max_length=50, db_index=True)
+    team1 = models.CharField(max_length=100, blank=True, default='')
+    team2 = models.CharField(max_length=100, blank=True, default='')
+    game_date = models.DateField(null=True, blank=True, db_index=True)
+    day_of_month = models.IntegerField()
+
+    predicted_total = models.FloatField()
+    linear_output = models.FloatField(help_text="L used in the formula (after loss adjustment)")
+    linear_output_raw = models.FloatField(null=True, blank=True, help_text="L before loss adjustment")
+    base_number = models.IntegerField(default=0)
+    date_digit_sum = models.IntegerField(default=0)
+    predicted_winner = models.CharField(max_length=100, blank=True, default='')
+    adjustment_applied = models.FloatField(default=1.0)
+
+    # Outcome
+    actual_total = models.FloatField(null=True, blank=True)
+    score1 = models.IntegerField(null=True, blank=True)
+    score2 = models.IntegerField(null=True, blank=True)
+    actual_winner = models.CharField(max_length=100, blank=True, default='')
+    margin = models.IntegerField(null=True, blank=True)
+    is_blowout = models.BooleanField(null=True, blank=True)
+    winner_correct = models.BooleanField(null=True, blank=True)
+    was_correct = models.BooleanField(null=True, blank=True)
+    error = models.FloatField(null=True, blank=True)
+    outcome_source = models.CharField(max_length=20, blank=True, default='')
+    outcome_recorded_at = models.DateTimeField(null=True, blank=True)
+
+    legacy_id = models.IntegerField(null=True, blank=True, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['id']
+        verbose_name = 'Tracked prediction'
+
+    def __str__(self):
+        teams = f"{self.team1} vs {self.team2}" if self.team1 else self.sport
+        return f"#{self.id} {teams} {self.game_date or ''} T={self.predicted_total:.2f}"
+
+
+class TrackerState(models.Model):
+    """Single-row state for the loss-aware adjustment and outcome syncing."""
+    adjustment_factor = models.FloatField(default=1.0)
+    correction_history = models.JSONField(default=list, blank=True)
+    last_outcome_sync = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    @classmethod
+    def get(cls) -> 'TrackerState':
+        state, _ = cls.objects.get_or_create(pk=1)
+        return state

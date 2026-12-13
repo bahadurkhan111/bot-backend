@@ -22,6 +22,11 @@ DEBUG = config('DEBUG', default=True, cast=bool)
 
 ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='localhost,127.0.0.1', cast=lambda v: [s.strip() for s in v.split(',')] if v != '*' else ['*'])
 
+# Render sets RENDER_EXTERNAL_HOSTNAME (e.g. sportbot.onrender.com) on every web service
+RENDER_EXTERNAL_HOSTNAME = os.environ.get('RENDER_EXTERNAL_HOSTNAME')
+if RENDER_EXTERNAL_HOSTNAME and '*' not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
+
 
 # Application definition
 
@@ -79,13 +84,23 @@ TEMPLATES = [
 WSGI_APPLICATION = 'config.wsgi.application'
 
 
-# Database - Using SQLite (no external DB needed)
+# Database
+# DATABASE_URL (e.g. Render Postgres) when set; otherwise local SQLite.
+# On Render the container disk is wiped on every deploy, so prediction
+# history only survives there with DATABASE_URL pointing at a real database.
+import dj_database_url
+
 DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
-    }
+    'default': dj_database_url.config(
+        default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
+        conn_max_age=600,
+        conn_health_checks=True,
+    )
 }
+
+# Pull final scores for pending predictions when the patterns/accuracy/predict
+# endpoints are used (throttled to every 30 minutes)
+OUTCOME_AUTO_SYNC = config('OUTCOME_AUTO_SYNC', default=True, cast=bool)
 
 
 # Password validation
@@ -202,7 +217,21 @@ CORS_ALLOWED_ORIGINS = config(
     default="http://localhost:3000,http://127.0.0.1:3000",
     cast=lambda v: [s.strip() for s in v.split(',')]
 )
+CORS_ALLOWED_ORIGIN_REGEXES = config(
+    'CORS_ALLOWED_ORIGIN_REGEXES',
+    default='',
+    cast=lambda v: [s.strip() for s in v.split(',') if s.strip()]
+)
 CORS_ALLOW_CREDENTIALS = True
+
+# Frontends allowed to POST with cookies (same list as CORS by default)
+CSRF_TRUSTED_ORIGINS = config(
+    'CSRF_TRUSTED_ORIGINS',
+    default=','.join(o for o in CORS_ALLOWED_ORIGINS if o.startswith('http')),
+    cast=lambda v: [s.strip() for s in v.split(',') if s.strip()]
+)
+if RENDER_EXTERNAL_HOSTNAME:
+    CSRF_TRUSTED_ORIGINS.append(f'https://{RENDER_EXTERNAL_HOSTNAME}')
 
 # Static files configuration for production
 STATIC_ROOT = BASE_DIR / 'staticfiles'
@@ -210,6 +239,12 @@ STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
 
 # Security settings for production
 if not DEBUG:
+    # Render, DigitalOcean and most hosts end HTTPS at a proxy and forward plain
+    # HTTP with X-Forwarded-Proto. Without this Django thinks every request is
+    # HTTP and SECURE_SSL_REDIRECT sends it into a redirect loop.
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    # Health checks come over plain HTTP inside the platform
+    SECURE_REDIRECT_EXEMPT = [r'^api/health/?$']
     SECURE_SSL_REDIRECT = config('SECURE_SSL_REDIRECT', default=True, cast=bool)
     SECURE_HSTS_SECONDS = config('SECURE_HSTS_SECONDS', default=31536000, cast=int)
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
