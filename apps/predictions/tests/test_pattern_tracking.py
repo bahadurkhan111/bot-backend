@@ -1,3 +1,4 @@
+import math
 """
 Tests for database-backed prediction tracking: logging, outcomes
 (totals, winners, blowouts), ESPN outcome sync, the /api/predict/
@@ -153,7 +154,7 @@ class OutcomeSyncTests(TestCase):
 
 def _fake_ml(team1, team2, sport):
     return (
-        SimpleNamespace(linear_prediction=7.0),
+        SimpleNamespace(linear_prediction=math.exp(7.0)),
         {'predicted_winner': team1, 'confidence': 0.62, 'signal': 'BULLISH',
          'model_consensus': '3/4', 'recommendation': 'BET'},
     )

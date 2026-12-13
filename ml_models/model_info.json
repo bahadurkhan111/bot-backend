@@ -1,0 +1,45 @@
+{
+  "trained_at": "2026-12-13T08:30:49+00:00",
+  "source_csv": "data.csv",
+  "rows": 790829,
+  "features": [
+    "Ordinal",
+    "Reduction",
+    "Reverse",
+    "Reverse Reduction",
+    "Latin",
+    "Reverse Sumerian",
+    "Satanic",
+    "Reverse Satanic",
+    "BibleStudy",
+    "Trigonal",
+    "Fibonacci",
+    "Reverse Primes",
+    "Reverse Trigonal",
+    "Chaldean"
+  ],
+  "target": "Sumerian",
+  "versions": {
+    "scikit-learn": "1.3.2",
+    "xgboost": "2.0.3",
+    "pandas": "2.1.4"
+  },
+  "scores": {
+    "random_forest.pkl": {
+      "train_r2": 0.999982,
+      "holdout_r2": 0.999973
+    },
+    "xgboost_model.pkl": {
+      "train_r2": 0.998978,
+      "holdout_r2": 0.997864
+    },
+    "linear_model.pkl": {
+      "train_r2": 1.0,
+      "holdout_r2": 1.0
+    },
+    "lasso_model.pkl": {
+      "train_r2": 0.999932,
+      "holdout_r2": 0.999933
+    }
+  }
+}

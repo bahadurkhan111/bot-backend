@@ -87,7 +87,12 @@ def _build_live_context(user_message: str) -> str:
             ml_result = PredictionService.create_prediction(team1, team2, sport)
             if ml_result:
                 prediction_obj, ml_data = ml_result
-                linear_raw = prediction_obj.linear_prediction or 6.32
+                from django.conf import settings as _settings
+                from apps.models_ml.john_features import l_from_linear
+                linear_raw = l_from_linear(
+                    prediction_obj.linear_prediction,
+                    getattr(_settings, 'ML_L_TRANSFORM', 'ln'),
+                )
         except Exception as e:
             logger.error(f"ML context error: {e}")
 

@@ -200,6 +200,9 @@ ML_MODEL_FILES = {
     'model4': ML_MODELS_DIR / 'random_forest.pkl',  # Random Forest es el 4to modelo
 }
 
+# How the linear model's Sumerian prediction becomes L in the formula: 'ln' or 'raw'
+ML_L_TRANSFORM = os.environ.get('ML_L_TRANSFORM', 'ln')
+
 # Ensemble prediction thresholds
 ENSEMBLE_CONFIG = {
     'consensus_threshold': 0.75,  # 75% models must agree

@@ -686,7 +686,12 @@ def unified_predict_view(request):
         ml_result = PredictionService.create_prediction(team1_name, team2_name, sport)
         if ml_result:
             prediction_obj, ml_data = ml_result
-            linear_output_raw = prediction_obj.linear_prediction or 6.32
+            from django.conf import settings as _settings
+            from apps.models_ml.john_features import l_from_linear
+            linear_output_raw = l_from_linear(
+                prediction_obj.linear_prediction,
+                getattr(_settings, 'ML_L_TRANSFORM', 'ln'),
+            )
             result['ml_prediction'] = ml_data
     except Exception as e:
         logger.error(f"ML prediction error: {e}")

@@ -3,6 +3,7 @@ ML model loader service.
 Loads pre-trained .pkl models and provides prediction interface.
 """
 import pickle
+import joblib
 import logging
 from pathlib import Path
 from typing import Dict, Any, Optional
@@ -59,8 +60,10 @@ class ModelLoader:
             return
         
         try:
-            with open(model_path, 'rb') as f:
-                model = pickle.load(f)
+            # The models are saved with joblib.dump (as in John's notebook), which
+            # stores numpy arrays in its own format; plain pickle.load can't read
+            # them ("STACK_GLOBAL requires str"), so load with joblib.
+            model = joblib.load(model_path)
             self._models[model_name] = model
             logger.info(f"Successfully loaded model: {model_name}")
         except Exception as e:
