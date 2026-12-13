@@ -12,30 +12,15 @@ from .prediction_analyzer import prediction_analyzer
 
 logger = logging.getLogger(__name__)
 
-# The 14 gematria feature names expected by the trained models
-FEATURE_COLUMNS = [
-    'ordinal', 'reverse_ordinal', 'reduction', 'reverse_reduction',
-    'standard', 'reverse_standard', 'latin', 'jewish',
-    'english_extended', 'francis_bacon', 'satanic', 'septenary',
-    'chaldean', 'keypad'
-]
+from .john_features import FEATURE_COLUMNS, feature_frame  # noqa: F401  (re-exported)
 
 
-def create_feature_dataframe(gematria_values: Dict[str, int]) -> pd.DataFrame:
+def create_feature_dataframe(*team_names: str) -> pd.DataFrame:
     """
-    Create a DataFrame with 14 features from gematria values.
-    Maps gematria calculator outputs to the feature columns the ML models expect.
-
-    Args:
-        gematria_values: Dict of calculator_name -> value
-
-    Returns:
-        DataFrame with one row and 14 feature columns
+    One row of the 14 features per team name, scored with the same ciphers
+    as John's training data (see john_features.py).
     """
-    features = {}
-    for col in FEATURE_COLUMNS:
-        features[col] = gematria_values.get(col, 0)
-    return pd.DataFrame([features])
+    return feature_frame(*team_names)
 
 
 class EnsemblePredictor:
@@ -61,78 +46,56 @@ class EnsemblePredictor:
         else:
             logger.info("All ensemble models loaded successfully")
 
-    def create_feature_vector(
-        self,
-        team1_gematria: Dict[str, int],
-        team2_gematria: Dict[str, int]
-    ) -> np.ndarray:
-        """
-        Create feature vector from gematria values.
+    def create_feature_vector(self, team1_name: str, team2_name: str) -> pd.DataFrame:
+        """Features for both teams: row 0 is team1, row 1 is team2."""
+        return create_feature_dataframe(team1_name, team2_name)
 
-        Uses only team1 gematria values mapped to 14 features expected by models.
-        Models were trained to predict Sumerian value from other gematria values.
-
-        Args:
-            team1_gematria: Gematria values for team1
-            team2_gematria: Gematria values for team2 (not used in current model)
-
-        Returns:
-            Feature vector as numpy array (14 features)
-        """
-        df = create_feature_dataframe(team1_gematria)
-        return df.values[0]  # Return as 1D array
-    
     def predict(
         self,
-        features: np.ndarray,
+        features: pd.DataFrame,
         team1_name: str,
         team2_name: str
     ) -> Optional[Tuple[EnsembleResult, Dict[str, float]]]:
         """
         Make ensemble prediction using all models.
-        
-        Models predict Sumerian value. Higher value = stronger prediction.
-        
-        Args:
-            features: Feature vector (14 features)
-            team1_name: Name of team1
-            team2_name: Name of team2
-            
+
+        Each model predicts the Sumerian value for both teams (John's models
+        were trained to predict Sumerian from the other ciphers). The higher
+        value is the stronger side, so each model votes for that team, with a
+        share of p1 / (p1 + p2) as its probability for team1.
+
         Returns:
-            Tuple of (EnsembleResult, raw_predictions) or None if prediction fails
+            Tuple of (EnsembleResult, raw_predictions) where raw_predictions holds
+            each model's team1 value, or None if prediction fails
         """
-        # Collect predictions from all models
         raw_predictions = {}
-        
-        # Reshape features for sklearn models (expects 2D array)
-        features_2d = features.reshape(1, -1)
-        
+        team1_shares = {}
         for model_name in self.MODEL_NAMES:
             try:
-                prediction = self.model_loader.predict(model_name, features_2d)
-                if prediction is not None:
-                    # Models output regression value (predicted Sumerian)
-                    predicted_value = float(prediction[0])
-                    raw_predictions[model_name] = predicted_value
-                    logger.debug(f"{model_name} prediction: {predicted_value:.2f}")
-                else:
-                    logger.warning(f"Model {model_name} returned None")
+                prediction = self.model_loader.predict(model_name, features)
+                if prediction is None or len(prediction) < 2:
+                    logger.warning(f"Model {model_name} returned no prediction")
+                    continue
+                p1, p2 = float(prediction[0]), float(prediction[1])
+                raw_predictions[model_name] = p1
+                raw_predictions[f'{model_name}_team2'] = p2
+                total = abs(p1) + abs(p2)
+                team1_shares[model_name] = abs(p1) / total if total else 0.5
+                logger.debug(f"{model_name}: {team1_name} {p1:.2f}, {team2_name} {p2:.2f}")
             except Exception as e:
                 logger.error(f"Error getting prediction from {model_name}: {e}")
-        
-        if not raw_predictions:
+
+        if not team1_shares:
             logger.error("No models produced valid predictions")
             return None
-        
-        # Generate ensemble signal
+
         ensemble_result = self.signal_generator.generate_signal(
-            raw_predictions,
+            team1_shares,
             team1_name,
             team2_name
         )
-        
         return ensemble_result, raw_predictions
-    
+
     def predict_game(
         self,
         team1_gematria: Dict[str, int],
@@ -141,49 +104,34 @@ class EnsemblePredictor:
         team2_name: str
     ) -> Optional[Dict]:
         """
-        Make complete game prediction from gematria values.
-        Includes ensemble prediction + 35 mathematical calculator analysis.
-        
-        Args:
-            team1_gematria: Gematria values for team1
-            team2_gematria: Gematria values for team2
-            team1_name: Name of team1
-            team2_name: Name of team2
-            
-        Returns:
-            Complete prediction dict with ensemble result, raw predictions, 
-            features, and mathematical analysis, or None if prediction fails
+        Make complete game prediction for two team names.
+        The gematria dicts are kept for callers but the models score the
+        names with john_features, which matches their training data.
         """
         try:
-            # Create feature vector
-            features = self.create_feature_vector(team1_gematria, team2_gematria)
-            logger.info(f"Created feature vector with {len(features)} features")
-            
-            # Make prediction
+            features = self.create_feature_vector(team1_name, team2_name)
             result = self.predict(features, team1_name, team2_name)
-            
             if result is None:
                 return None
-            
+
             ensemble_result, raw_predictions = result
-            
-            # Apply 35 mathematical calculators to results
-            analysis_summary = prediction_analyzer.create_analysis_summary(raw_predictions)
-            
-            # Build complete response
+            team1_values = {m: raw_predictions[m] for m in self.MODEL_NAMES if m in raw_predictions}
+            analysis_summary = prediction_analyzer.create_analysis_summary(team1_values)
+
             return {
                 'ensemble_result': ensemble_result,
                 'raw_predictions': raw_predictions,
-                'features': features.tolist(),
+                'features': features.iloc[0].tolist(),
+                'features_team2': features.iloc[1].tolist(),
                 'analysis': analysis_summary,
                 'team1_name': team1_name,
                 'team2_name': team2_name
             }
-            
+
         except Exception as e:
             logger.error(f"Error in predict_game: {e}")
             return None
-    
+
     def get_model_status(self) -> Dict[str, bool]:
         """
         Get status of all ensemble models.

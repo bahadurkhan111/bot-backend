@@ -129,7 +129,9 @@ class PredictionService:
                 if model_name in vote_mapping:
                     model_breakdown[model_name] = {
                         'team': vote_mapping[model_name].name,
-                        'probability': raw_predictions.get(model_name, 0.0),
+                        'probability': round(model_votes[model_name].probability, 4),
+                        'team1_value': round(raw_predictions.get(model_name, 0.0), 2),
+                        'team2_value': round(raw_predictions.get(f'{model_name}_team2', 0.0), 2),
                     }
                 else:
                     model_breakdown[model_name] = {
